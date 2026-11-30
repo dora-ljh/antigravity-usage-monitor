@@ -812,6 +812,8 @@ export const CLI_STATUS_COPY = Object.freeze({
     sum: '总 ',
     cache: '缓 ',
     quotaAuto: '余',
+    quota5h: '5h',
+    quotaWk: '周',
     quotaEmpty: '余 --%',
     wk: '周',
     activeSub: (r, s) => `${r} 运行中 · ${s} 子`,
@@ -838,6 +840,8 @@ export const CLI_STATUS_COPY = Object.freeze({
     sum: '總 ',
     cache: '快取 ',
     quotaAuto: '餘',
+    quota5h: '5h',
+    quotaWk: '週',
     quotaEmpty: '餘 --%',
     wk: '週',
     activeSub: (r, s) => `${r} 執行中 · ${s} 子`,
@@ -863,7 +867,9 @@ export const CLI_STATUS_COPY = Object.freeze({
     avg: 'avg ',
     sum: 'sum ',
     cache: 'cache ',
-    quotaAuto: '5h',
+    quotaAuto: 'Q',
+    quota5h: '5h',
+    quotaWk: 'Wk',
     quotaEmpty: 'Quota --',
     wk: 'w',
     activeSub: (r, s) => `${r} active · ${s} sub`,
@@ -890,6 +896,8 @@ export const CLI_STATUS_COPY = Object.freeze({
     sum: '計 ',
     cache: 'キャッシュ ',
     quotaAuto: '残',
+    quota5h: '5h',
+    quotaWk: '週',
     quotaEmpty: '残 --%',
     wk: '週',
     activeSub: (r, s) => `${r} 実行中 · ${s} 子`,
@@ -916,6 +924,8 @@ export const CLI_STATUS_COPY = Object.freeze({
     sum: '합 ',
     cache: '캐시 ',
     quotaAuto: '잔여',
+    quota5h: '5h',
+    quotaWk: '주',
     quotaEmpty: '잔여 --%',
     wk: '주',
     activeSub: (r, s) => `${r} 실행 · ${s} 서브`,
@@ -941,7 +951,9 @@ export const CLI_STATUS_COPY = Object.freeze({
     avg: 'Ø ',
     sum: 'Σ ',
     cache: 'Cache ',
-    quotaAuto: '5h',
+    quotaAuto: 'Q',
+    quota5h: '5h',
+    quotaWk: 'W',
     quotaEmpty: 'Kontingent --',
     wk: 'W',
     activeSub: (r, s) => `${r} aktiv · ${s} Sub`,
@@ -967,7 +979,9 @@ export const CLI_STATUS_COPY = Object.freeze({
     avg: 'moy. ',
     sum: 'tot. ',
     cache: 'cache ',
-    quotaAuto: '5h',
+    quotaAuto: 'Q',
+    quota5h: '5h',
+    quotaWk: 'S',
     quotaEmpty: 'Quota --',
     wk: 'S',
     activeSub: (r, s) => `${r} actif · ${s} sous`,
@@ -993,7 +1007,9 @@ export const CLI_STATUS_COPY = Object.freeze({
     avg: 'TB ',
     sum: 'tổng ',
     cache: 'cache ',
-    quotaAuto: '5g',
+    quotaAuto: 'Q',
+    quota5h: '5g',
+    quotaWk: 'T',
     quotaEmpty: 'Quota --',
     wk: 'T',
     activeSub: (r, s) => `${r} chạy · ${s} sub`,
@@ -1019,7 +1035,9 @@ export const CLI_STATUS_COPY = Object.freeze({
     avg: 'ср. ',
     sum: 'всего ',
     cache: 'кэш ',
-    quotaAuto: '5ч',
+    quotaAuto: 'Q',
+    quota5h: '5ч',
+    quotaWk: 'Н',
     quotaEmpty: 'Квота --',
     wk: 'Н',
     activeSub: (r, s) => `${r} акт. · ${s} суб`,
@@ -1040,17 +1058,78 @@ export const CLI_STATUS_COPY = Object.freeze({
   },
 });
 
+const CJK_NEUTRAL_QUOTA_LOCALES = new Set(['zh-CN', 'zh-TW', 'ja-JP', 'ko-KR']);
+
 function getCliCopy(locale) {
   return CLI_STATUS_COPY[locale] || CLI_STATUS_COPY['en-US'];
 }
 
-function cliResolveQuotaSlotPrefix(metricKey, locale) {
+function readCliQuotaNumber(raw) {
+  return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
+/**
+ * 与 `resolveCapsuleQuotaSlotPct(quotas, 'quota_auto')` 对齐，识别当前最紧俏配额实际归属的时间窗口。
+ *
+ * @param {object|null|undefined} quotas
+ * @returns {'5h'|'weekly'|'unknown'}
+ */
+function resolveCliQuotaAutoWindow(quotas) {
+  if (!quotas || typeof quotas !== 'object') return 'unknown';
+  const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+  const activePool = quotas.activePool || null;
+  const weekly = quotas.weekly || null;
+  const candidates = [];
+
+  const pushPoolCandidates = (pool) => {
+    if (!pool || typeof pool !== 'object') return;
+    const p5h = readCliQuotaNumber(pool.remainingPct);
+    if (p5h != null) {
+      candidates.push({ pct: p5h, window: pool.windowUnknown ? 'unknown' : '5h' });
+    }
+    const pWk = readCliQuotaNumber(pool.weeklyRemainingPct ?? pool.remainingWeeklyPct);
+    if (pWk != null) {
+      candidates.push({ pct: pWk, window: 'weekly' });
+    }
+  };
+
+  pushPoolCandidates(activePool);
+  if (!candidates.length) {
+    const legacyWeekly = readCliQuotaNumber(weekly?.remainingPct);
+    if (legacyWeekly != null) {
+      candidates.push({ pct: legacyWeekly, window: 'weekly' });
+    }
+  }
+  if (!candidates.length && pools.length > 0) {
+    for (const p of pools) {
+      pushPoolCandidates(p);
+    }
+  }
+  if (!candidates.length) return 'unknown';
+
+  let tightest = candidates[0];
+  for (let i = 1; i < candidates.length; i += 1) {
+    const cur = candidates[i];
+    if (
+      cur.pct < tightest.pct ||
+      (cur.pct === tightest.pct && cur.window === 'weekly' && tightest.window !== 'weekly')
+    ) {
+      tightest = cur;
+    }
+  }
+  return tightest.window;
+}
+
+function cliResolveQuotaSlotPrefix(metricKey, locale, quotas = null) {
   const copy = getCliCopy(locale);
   if (metricKey === 'gemini_5h') return 'G5h';
   if (metricKey === 'gemini_weekly') return `G${copy.wk}`;
   if (metricKey === 'argon_weekly') return `A${copy.wk}`;
   if (metricKey === 'claude_5h') return 'C5h';
   if (metricKey === 'claude_weekly') return `C${copy.wk}`;
+  const autoWin = resolveCliQuotaAutoWindow(quotas);
+  if (autoWin === 'weekly') return copy.quotaWk;
+  if (autoWin === '5h' && !CJK_NEUTRAL_QUOTA_LOCALES.has(locale)) return copy.quota5h;
   return copy.quotaAuto;
 }
 
@@ -1190,7 +1269,7 @@ function cliRenderSingleSlot(
   }
 
   const quotaPct = hasTelemetry ? cliResolveQuotaPct(slotCtx.quotas, metricKey) : null;
-  const prefix = cliResolveQuotaSlotPrefix(metricKey, locale);
+  const prefix = cliResolveQuotaSlotPrefix(metricKey, locale, hasTelemetry ? slotCtx.quotas : null);
   const isDanger = quotaPct != null && quotaPct <= 15;
   const isWarn = !isDanger && quotaPct != null && quotaPct <= 30;
   const pctSgr = isDanger

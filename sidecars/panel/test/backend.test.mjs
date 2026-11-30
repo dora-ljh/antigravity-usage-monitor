@@ -2834,7 +2834,71 @@ test('CLI statusLine v1.5.4 upgrades: /statusline inline flags, preserved manage
         encoding: 'utf8',
       }
     ).trim();
-    assert.equal(inlineOut, 'Idle | 5h 91% | Ctx 19%');
+    assert.equal(inlineOut, 'Idle | Q 91% | Ctx 19%');
+
+    // 8b. quota_auto prefix reflects actual tightest window (weekly vs 5h vs unknown stdin fallback) across locales
+    const autoWeeklyEn = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 82, weeklyRemainingPct: 24 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'en-US', color: false }
+    );
+    assert.equal(autoWeeklyEn, 'Wk 24%');
+
+    const autoWeeklyZh = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 82, weeklyRemainingPct: 24 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'zh-CN', color: false }
+    );
+    assert.equal(autoWeeklyZh, '周 24%');
+
+    const autoWeeklyOnlyEn = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: null, weeklyRemainingPct: 42 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'en-US', color: false }
+    );
+    assert.equal(autoWeeklyOnlyEn, 'Wk 42%');
+
+    const auto5hEn = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 35, weeklyRemainingPct: 75 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'en-US', color: false }
+    );
+    assert.equal(auto5hEn, '5h 35%');
+
+    const auto5hRu = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 35, weeklyRemainingPct: 75 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'ru-RU', color: false }
+    );
+    assert.equal(auto5hRu, '5ч 35%');
+
+    const autoUnknownRu = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 68, windowUnknown: true } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'ru-RU', color: false }
+    );
+    assert.equal(autoUnknownRu, 'Q 68%');
+
+    const autoWeeklyVi = h.formatCliStatusLineCapsule(
+      {
+        hasTelemetry: true,
+        quotas: { activePool: { remainingPct: 60, weeklyRemainingPct: 60 } },
+      },
+      { slots: ['quota_auto'], showMultiSession: false, language: 'vi-VN', color: false }
+    );
+    assert.equal(autoWeeklyVi, 'T 60%');
 
     // 9. Runtime CLI installation & status detection (strictly gated on antigravity-cli dir) + forceReplaceCustom recovery
     const { ensureCliStatusLineConfigured, getCliStatusLineRuntimeStatus } = await import(

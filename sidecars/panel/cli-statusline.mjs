@@ -736,6 +736,7 @@ function buildStdinFallbackQuotas(stdinData) {
       poolLabel: key,
       family: isThirdParty ? 'claude' : 'gemini',
       remainingPct,
+      windowUnknown: true,
     });
   }
   if (pools.length === 0) return null;
