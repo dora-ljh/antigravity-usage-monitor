@@ -407,7 +407,15 @@ function decodeProtoCascadeTrajectorySummary(rawBlob) {
   };
 }
 
-function readLocalSummaryDb({ rootName, dbPath, summarySig }) {
+function pickReadOnlySqliteOpts(options) {
+  if (!options || typeof options !== 'object') return undefined;
+  const out = {};
+  if (options.busyTimeoutMs != null) out.busyTimeoutMs = options.busyTimeoutMs;
+  if (options.maxAttempts != null) out.maxAttempts = options.maxAttempts;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function readLocalSummaryDb({ rootName, dbPath, summarySig }, sqliteOpts = undefined) {
   return withReadOnlySqliteDb(dbPath, (db) => {
     let rows = [];
     let reusable = true;
@@ -602,7 +610,7 @@ function readLocalSummaryDb({ rootName, dbPath, summarySig }) {
       summaries.push([entry, summaryRpcShape]);
     }
     return { summarySig, summaries, parentRows, reusable };
-  });
+  }, sqliteOpts);
 }
 
 /**
@@ -612,7 +620,11 @@ function readLocalSummaryDb({ rootName, dbPath, summarySig }) {
  * @param {string[]} [productRoots=PRODUCT_DATA_ROOTS]
  * @param {{ forceRefresh?: boolean }} [options={}]
  */
-export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { forceRefresh = false } = {}) {
+export function readLocalSummarySnapshot(
+  productRoots = PRODUCT_DATA_ROOTS,
+  { forceRefresh = false, busyTimeoutMs, maxAttempts } = {}
+) {
+  const sqliteOpts = pickReadOnlySqliteOpts({ busyTimeoutMs, maxAttempts });
   const DatabaseSync = getNodeSqliteDatabaseSync();
   if (!DatabaseSync) {
     return { available: false, sig: '', byId: new Map(), summariesObj: {}, sideQuestionParents: {} };
@@ -692,7 +704,7 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
     let snapshot = !forceRefresh && useDefaultRoots ? localSummaryMemo.byDbPath.get(target.dbPath) : null;
     if (snapshot?.summarySig !== target.summarySig) {
       try {
-        snapshot = readLocalSummaryDb(target);
+        snapshot = readLocalSummaryDb(target, sqliteOpts);
       } catch {
         // 忽略正在初始化或不可读的单个 SQLite 摘要库。
         continue;
@@ -810,8 +822,8 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
  * @param {string[]} [productRoots=PRODUCT_DATA_ROOTS]
  * @returns {Map<string, object>}
  */
-export function readLocalSummaryIndex(productRoots = PRODUCT_DATA_ROOTS) {
-  return readLocalSummarySnapshot(productRoots).byId;
+export function readLocalSummaryIndex(productRoots = PRODUCT_DATA_ROOTS, options = {}) {
+  return readLocalSummarySnapshot(productRoots, options).byId;
 }
 
 function decodeProtoModelUsageSlice(buf, state, end) {
@@ -2064,6 +2076,7 @@ export function readLocalSqliteTrajectory(dbFilePath, options = {}) {
     }
   }
   const isRunning = Boolean(options?.isRunning);
+  const sqliteOpts = pickReadOnlySqliteOpts(options);
 
   try {
     return withReadOnlySqliteDb(dbFilePath, (db) => {
@@ -2475,7 +2488,7 @@ export function readLocalSqliteTrajectory(dbFilePath, options = {}) {
           generatorMetadata,
         },
       };
-    });
+    }, sqliteOpts);
   } catch {
     return null;
   }
@@ -2527,6 +2540,7 @@ export function readLocalSqliteTrajectoryIncremental(dbFilePath, cursor, options
     ? Math.floor(Number(cursor.stableMaxGenIdx))
     : -1;
   const isChildTrajectory = Boolean(cursor.isChildTrajectory);
+  const sqliteOpts = pickReadOnlySqliteOpts(options);
 
   try {
     return withReadOnlySqliteDb(dbFilePath, (db) => {
@@ -2871,7 +2885,7 @@ export function readLocalSqliteTrajectoryIncremental(dbFilePath, cursor, options
           generatorMetadata,
         },
       };
-    });
+    }, sqliteOpts);
   } catch {
     return null;
   }
@@ -2884,13 +2898,14 @@ export function readLocalSqliteTrajectoryIncremental(dbFilePath, cursor, options
  * @param {string} dbFilePath
  * @returns {{ parentConversationId: string, rootConversationId: string } | null}
  */
-export function readLocalSqliteParentLink(dbFilePath) {
+export function readLocalSqliteParentLink(dbFilePath, options = {}) {
   if (!dbFilePath || !existsSync(dbFilePath)) return null;
   const DatabaseSync = getNodeSqliteDatabaseSync();
   if (!DatabaseSync) return null;
 
   const stem = basename(dbFilePath).replace(/\.db$/i, '').trim().toLowerCase();
   const normCid = UUID_FILE_RE.test(stem) ? stem : '';
+  const sqliteOpts = pickReadOnlySqliteOpts(options);
 
   try {
     return withReadOnlySqliteDb(dbFilePath, (db) => {
@@ -2933,7 +2948,7 @@ export function readLocalSqliteParentLink(dbFilePath) {
       }
 
       return { parentConversationId, rootConversationId };
-    });
+    }, sqliteOpts);
   } catch {
     return null;
   }
@@ -2947,7 +2962,7 @@ export function readLocalSqliteParentLink(dbFilePath) {
  * @param {number} [tailLimit=16]
  * @returns {{ cascadeId: string, steps: object[] } | null}
  */
-export function readLocalSqliteLiveTail(dbFilePath, tailLimit = 16) {
+export function readLocalSqliteLiveTail(dbFilePath, tailLimit = 16, options = {}) {
   if (!dbFilePath || !existsSync(dbFilePath)) return null;
   const DatabaseSync = getNodeSqliteDatabaseSync();
   if (!DatabaseSync) return null;
@@ -2958,6 +2973,7 @@ export function readLocalSqliteLiveTail(dbFilePath, tailLimit = 16) {
   if (UUID_FILE_RE.test(stem)) {
     normCid = stem;
   }
+  const sqliteOpts = pickReadOnlySqliteOpts(options);
 
   try {
     return withReadOnlySqliteDb(dbFilePath, (db) => {
@@ -3067,7 +3083,7 @@ export function readLocalSqliteLiveTail(dbFilePath, tailLimit = 16) {
       }
 
       return { cascadeId: normCid, steps };
-    });
+    }, sqliteOpts);
   } catch {
     return null;
   }
