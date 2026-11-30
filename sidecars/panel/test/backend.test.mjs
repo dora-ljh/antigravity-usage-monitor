@@ -2900,6 +2900,39 @@ test('CLI statusLine v1.5.4 upgrades: /statusline inline flags, preserved manage
     );
     assert.equal(autoWeeklyVi, 'T 60%');
 
+    // 8c. Fresh snapshot with empty/null quota pools must fall back to live stdin.quota instead of showing Quota --
+    const { buildMergedCliCapsuleContext } = await import('../cli-statusline.mjs');
+    const emptySnapCtx = buildMergedCliCapsuleContext({
+      nowMs: 1_700_000_005_000,
+      stdinData: {
+        agent_state: 'idle',
+        model: { display_name: 'Gemini 4 Neon (High)' },
+        quota: { Gemini: { remaining_fraction: 0.73 } },
+      },
+      snapshot: {
+        updatedAtMs: 1_700_000_000_000,
+        quotas: {
+          activePool: { poolKey: 'Gemini', isAvailable: false, remainingPct: null, weeklyRemainingPct: null },
+          pools: [
+            { poolKey: 'Gemini', isAvailable: false, remainingPct: null, weeklyRemainingPct: null },
+            { poolKey: 'Claude & GPT', isAvailable: false, remainingPct: null, weeklyRemainingPct: null },
+          ],
+          weekly: { remainingPct: null },
+        },
+      },
+    });
+    assert.equal(emptySnapCtx.quotas?.activePool?.remainingPct, 73);
+    assert.equal(emptySnapCtx.quotas?.activePool?.windowUnknown, true);
+    assert.equal(
+      h.formatCliStatusLineCapsule(emptySnapCtx, {
+        slots: ['quota_auto'],
+        showMultiSession: false,
+        language: 'en-US',
+        color: false,
+      }),
+      'Q 73%'
+    );
+
     // 9. Runtime CLI installation & status detection (strictly gated on antigravity-cli dir) + forceReplaceCustom recovery
     const { ensureCliStatusLineConfigured, getCliStatusLineRuntimeStatus } = await import(
       '../backend/cli-statusline-config.mjs'
